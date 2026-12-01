@@ -20,7 +20,9 @@ from technicals import adjust_corporate_actions
 from quality import (quality_gate, demote_to_watch, market_breadth, market_context, trend_maturity_atr,
                      futures_premium_ranks, premium_context, delivery_context,
                      call_grade, PRIME_MIN_RVOL)
-from data import delivery_history
+from data import delivery_history, extend_cash_history, history_session
+import positional as positional_mod
+import leaders as leaders_mod
 
 IST = ZoneInfo("Asia/Kolkata")
 OUTPUT = Path("out")
@@ -440,6 +442,9 @@ def render(data):
                   f"- Wait for confirmed 5-minute breakout/breakdown next session; do not chase an opening gap beyond ₹{c['gap_skip_level']:.2f}. For a potentially triggered level, review every NSE EOD until stop/T3/evidence-based early exit or the PROVISIONAL ten-trading-session time limit. Day 5 progress review, day 7 early-exit check. No trades are executed.",
                   ""]
     if data["status"] in ("VERIFIED EOD RESEARCH", "PARTIAL EOD RESEARCH"):
+        if data.get("positional"):
+            lines += render_leaders(data["positional"].get("leaders", {}), data["positional"].get("weekly_scan"))
+            lines += render_positional(data["positional"])
         plans = data.get("expert_trade_plans", [])
         lines += ["## B. Expert Conditional Trade Plans — structure-based T1, no forced 2R gate", "",
                   "B-tier is independent of A-tier. A plan is VALID FOR THE NEXT TWO TRADING SESSIONS ONLY, requires an unverified next-session five-minute breakout/breakdown and volume confirmation, and is NOT an automatically executable call. Strict A-tier conditions remain unchanged.", ""]
@@ -456,7 +461,7 @@ def render(data):
                 f"- **T3:** ₹{p['target_3']:.2f} — {p['target_sources'][2]} (modelled net {p['modelled_net_rr_t3']:.2f}R, extension only).",
                 f"- **CALL GRADE: {p.get('call_grade')}** — {p.get('call_grade_note')}",
                 f"- **Positioning context (not triggers):** futures premium {p.get('futures_premium_pct')}% (rank {p.get('futures_premium_rank')}); delivery {p.get('delivery_pct')}% ({p.get('delivery_rel20')}x own 20-session avg).{(' CAUTION: ' + p['futures_premium_caution'] + '.') if p.get('futures_premium_caution') else ''} OI regimes are shown as context only; single-day OI changes did not predict returns in the 2025-26 replay.",
-                f"- **Quality context:** trend maturity {p.get('trend_maturity_atr')} ATR; F&O breadth {p.get('fno_breadth_above_ema20')}; all-expiry futures OI {p.get('all_expiry_futures_oi_change_pct')}%{' — FRONT-MONTH OI MAY BE ROLLOVER-DISTORTED' if p.get('rollover_distortion_possible') else ''}.{(' CAUTION: ' + p['market_chase_caution'] + '.') if p.get('market_chase_caution') else ''}{' T1 capped at 1.2R; structural level moved to T2 (structural net ' + str(p.get('structural_net_rr')) + 'R).' if p.get('t1_capped') else ''}",
+                f"- **Quality context:** {p.get('weekly_trend_alignment') or 'weekly trend not yet computed'} (swing plans against the weekly trend averaged about +0.04R vs +0.23R with it in the 2025-26 replay); trend maturity {p.get('trend_maturity_atr')} ATR; F&O breadth {p.get('fno_breadth_above_ema20')}; all-expiry futures OI {p.get('all_expiry_futures_oi_change_pct')}%{' — FRONT-MONTH OI MAY BE ROLLOVER-DISTORTED' if p.get('rollover_distortion_possible') else ''}.{(' CAUTION: ' + p['market_chase_caution'] + '.') if p.get('market_chase_caution') else ''}{' T1 capped at 1.2R; structural level moved to T2 (structural net ' + str(p.get('structural_net_rr')) + 'R).' if p.get('t1_capped') else ''}",
                 f"- **Trigger and gap discipline:** {p['entry_condition']} Do NOT chase beyond CASH ₹{p['gap_skip_level']:.2f}. Levels are not stock-futures contract prices.",
                 f"- **Exit/expiry:** {p['exit_rule']}",
                 f"- **What still fails strict A-tier or needs review:** {'; '.join(p['unresolved_evidence'])}. A low T1 R:R can still be unappealing after costs and hit-rate uncertainty; this is NOT an A-tier or guaranteed recommendation.",
@@ -478,7 +483,7 @@ def render(data):
                 f"- **T3 ₹{p['target_3']:.2f} | net {p['modelled_net_rr_t3']:.2f}R** — {p['target_sources'][2]}.",
                 f"- **CALL GRADE: {p.get('call_grade')}** — {p.get('call_grade_note')}",
                 f"- **Positioning context (not triggers):** futures premium {p.get('futures_premium_pct')}% (rank {p.get('futures_premium_rank')}); delivery {p.get('delivery_pct')}% ({p.get('delivery_rel20')}x own 20-session avg).{(' CAUTION: ' + p['futures_premium_caution'] + '.') if p.get('futures_premium_caution') else ''} OI regimes are shown as context only; single-day OI changes did not predict returns in the 2025-26 replay.",
-                f"- **Quality context:** trend maturity {p.get('trend_maturity_atr')} ATR; F&O breadth {p.get('fno_breadth_above_ema20')}; all-expiry futures OI {p.get('all_expiry_futures_oi_change_pct')}%{' — FRONT-MONTH OI MAY BE ROLLOVER-DISTORTED' if p.get('rollover_distortion_possible') else ''}.{(' CAUTION: ' + p['market_chase_caution'] + '.') if p.get('market_chase_caution') else ''}{' T1 capped at 1.2R; structural level moved to T2 (structural net ' + str(p.get('structural_net_rr')) + 'R).' if p.get('t1_capped') else ''}",
+                f"- **Quality context:** {p.get('weekly_trend_alignment') or 'weekly trend not yet computed'} (swing plans against the weekly trend averaged about +0.04R vs +0.23R with it in the 2025-26 replay); trend maturity {p.get('trend_maturity_atr')} ATR; F&O breadth {p.get('fno_breadth_above_ema20')}; all-expiry futures OI {p.get('all_expiry_futures_oi_change_pct')}%{' — FRONT-MONTH OI MAY BE ROLLOVER-DISTORTED' if p.get('rollover_distortion_possible') else ''}.{(' CAUTION: ' + p['market_chase_caution'] + '.') if p.get('market_chase_caution') else ''}{' T1 capped at 1.2R; structural level moved to T2 (structural net ' + str(p.get('structural_net_rr')) + 'R).' if p.get('t1_capped') else ''}",
                 f"- **Illustrative R benchmarks, NOT imposed targets:** 0.6R ₹{p['rr_reference_points']['0.6R']:.2f}; 1.5R ₹{p['rr_reference_points']['1.5R']:.2f}; 3R ₹{p['rr_reference_points']['3.0R']:.2f}.",
                 f"- **Evidence and caveats:** EMA20 ₹{p['ema20']:.2f}, EMA50 ₹{p['ema50']:.2f}, RSI14 {p['rsi14']:.1f}, MACD histogram {p['macd_hist']:+.4f}; PE wall {p['put_wall'] or 'unavailable'} / CE wall {p['call_wall'] or 'unavailable'}, max pain {p['max_pain'] or 'unavailable'}. {'; '.join(p['unresolved_evidence'])}.",
                 f"- **Lifecycle:** Pending idea expires after {p['valid_for_next_sessions']} trading sessions; if separately confirmed filled, reassess every NSE EOD; provisional hard maximum 10 trading sessions (review at 5, consider early exit at 7 if stalled), sooner on evidence-based EXIT, stop/trailing stop or T3. {p['exit_rule']}",
@@ -574,6 +579,149 @@ def render(data):
               ""]
     return "\n".join(lines)
 
+def positional_atr(symbols, hist, market_date, stocks):
+    """Wilder ATR(14) on the last 30 corporate-action-adjusted sessions, per symbol."""
+    out = {}
+    for sym in symbols:
+        rows = [r for _, r in sorted((d, equity_rows(rs).get(sym)) for d, rs in hist.items()) if r]
+        if sym in stocks:
+            rows.append(stocks[sym])
+        rows, _ = adjust_corporate_actions(rows[-31:])
+        bars = [b for b in (positional_mod.bar(r) for r in rows) if b]
+        out[sym] = positional_mod.atr14(bars[-30:]) or None
+    return out
+
+def run_positional(previous, market_date, cm, fo, hist, stocks, snapshots, weekly_ctx, errors):
+    """Weekly 52-week-breakout POSITIONAL calls (positional.py). Never raises: a failure is
+    reported and the prior positional state is carried forward unchanged."""
+    prev_watch = previous.get("positional_watch", []) or []
+    prev_active = previous.get("positional_active", []) or []
+    prev_leaders = previous.get("leaders_active", []) or []
+    out = {"new_calls": [], "reviews": [], "setup_updates": [], "new_setups": [],
+           "watch": prev_watch, "active_state": prev_active, "weekly_context": weekly_ctx,
+           "weekly_scan": None,
+           "leaders": {"new_calls": [], "reviews": [], "table": [], "active_state": prev_leaders}}
+    try:
+        l_reviews, l_active = leaders_mod.track_leaders(prev_leaders, market_date, stocks)
+        out["leaders"].update(reviews=l_reviews, active_state=l_active)
+        reviews, active = positional_mod.track_calls(prev_active, market_date, stocks)
+        atr = positional_atr({s["symbol"] for s in prev_watch}, hist, market_date, stocks)
+        calls, watch, setup_updates = positional_mod.confirm_setups(prev_watch, market_date, stocks, atr)
+        active = active + [{"asof_date": market_date.isoformat(), "signal": c} for c in calls]
+        out.update(new_calls=calls, reviews=reviews, setup_updates=setup_updates,
+                   watch=watch, active_state=active)
+        if positional_mod.is_week_end(market_date, history_session):
+            long_hist, missing = extend_cash_history(
+                hist, market_date,
+                max(positional_mod.LONG_HISTORY_CALENDAR_DAYS, leaders_mod.HISTORY_CALENDAR_DAYS),
+                max(positional_mod.LONG_HISTORY_MIN_SESSIONS, leaders_mod.HISTORY_MIN_SESSIONS))
+            fno = {r.get("TckrSymb") for r in fo if r.get("FinInstrmTp") == "STF"}
+            by_symbol = positional_mod.prepare_long_history(market_date, long_hist, cm, equity_rows, fno)
+            busy = {s["symbol"] for s in watch} | {a["signal"]["symbol"] for a in active}
+            # Fund units (ETFs etc., ISIN 'INF...') are not stocks: keep them out of the
+            # market index and the leader universe.
+            funds = {r.get("TckrSymb") for _, rows in list(long_hist.items()) + [(market_date, cm)]
+                     for r in rows if str(r.get("ISIN", "")).startswith("INF")}
+            daily = [(d, {sym: (num(r.get("ClsPric")), num(r.get("TtlTrfVal")))
+                          for sym, r in equity_rows(rows).items() if sym not in funds})
+                     for d, rows in sorted(list(long_hist.items()) + [(market_date, cm)])]
+            levels = positional_mod.market_index_pit(daily)
+            setups, market, contexts = positional_mod.scan_setups(
+                market_date, by_symbol, adjust_corporate_actions, levels, exclude=busy)
+            out.update(new_setups=setups, watch=watch + setups, weekly_context=contexts,
+                       weekly_scan={"sessions": len(long_hist) + 1, "missing_days": len(missing),
+                                    "symbols": len(by_symbol), **market})
+            # LEADER calls (leaders.py): top-500 liquid NSE stocks, same market filter.
+            universe = leaders_mod.liquid_universe(daily, exclude=funds)
+            raw = positional_mod.prepare_long_history(market_date, long_hist, cm, equity_rows, set(universe))
+            bars = {}
+            for sym, dated in raw.items():
+                rows, _ = adjust_corporate_actions([r for _, r in dated])
+                ds = [d for d, _ in dated][len(dated) - len(rows):]
+                bars[sym] = [(d, b) for d, b in zip(ds, map(positional_mod.bar, rows)) if b]
+            # A stock whose call ended today is not re-issued the same day (as in the research).
+            busy_l = {a["signal"]["symbol"] for a in l_active} | {r["symbol"] for r in l_reviews if r["status"] != "OPEN"}
+            l_calls, table = leaders_mod.scan_leaders(market_date, bars, universe, market["market_up"],
+                                                      exclude=busy_l, fno=fno)
+            out["leaders"].update(new_calls=l_calls, table=table[:25], universe=len(universe),
+                                  active_state=l_active + [{"asof_date": market_date.isoformat(), "signal": c}
+                                                           for c in l_calls])
+    except (Unavailable, ValueError, KeyError, TypeError, OSError) as exc:
+        errors.append(f"Positional scan skipped: {str(exc)[:200]}")
+    return out
+
+def render_leaders(led, scan):
+    mode = ("" if leaders_mod.PUBLISH_TO_CLIENTS else " — PAPER TRACKING ONLY, NOT FOR CLIENT DISTRIBUTION")
+    lines = [f"## L. LEADER calls — momentum leaders in a rising market, 8-week hold{mode}", "",
+             "Weekly, from the 500 most liquid NSE stocks. Score = average rank of 12-1 month return, closeness to the "
+             "52-week high and weekly RSI; top 10 leaders are issued while the market filter is on, skipping that day's "
+             "top-20 gainers (they tended to give back). Daily MACD/EMA/Fibonacci/support signals are shown as context "
+             f"only: none added a reliable edge in the 2020-26 study. {leaders_mod.EVIDENCE}", ""]
+    if scan:
+        lines.append(f"- **Weekly scan:** {led.get('universe', 'n/a')} liquid stocks ranked; market filter "
+                     f"{'ON' if scan.get('market_up') else 'OFF — no new leader calls this week'}.")
+    calls = led.get("new_calls") or []
+    if scan and not calls:
+        lines.append("**No new leader calls this week.**")
+    if calls:
+        lines += ["", "| # | Stock | Score | 12-1M return | Below 52w high | Weekly RSI | Ref. close | Stop (≈20% below fill) | F&O |",
+                  "|---|---|---:|---:|---:|---:|---:|---:|---|"]
+        for n, c in enumerate(calls, 1):
+            lines.append(f"| L{n} | {c['symbol']} | {c['score']:.2f} | {c['mom_12_1_pct']:+.1f}% | {c['pct_below_52w_high']:.1f}% | "
+                         f"{c['weekly_rsi']:.0f} | ₹{c['reference_close']:.2f} | ₹{c['reference_close'] * 0.8:.2f} | {'yes' if c['in_fno'] else 'no'} |")
+        lines += ["", f"- **Entry:** {calls[0]['entry_rule']} **Stop:** {leaders_mod.STOP_PCT:.0f}% below each call's actual fill (the table shows the level from the reference close). **Exit:** {calls[0]['exit_rule']}",
+                  f"- **Sizing:** {calls[0]['sizing_note']}"]
+    for r in led.get("reviews") or []:
+        if r["status"] == "OPEN":
+            continue
+        lines.append(f"- Leader call {r['symbol']}: {r['status']}" + (f" ({r['return_pct']:+.2f}% vs fill)" if "return_pct" in r else "") + ".")
+    open_calls = [r for r in led.get("reviews") or [] if r["status"] == "OPEN"]
+    if open_calls:
+        avg = sum(r["unrealised_pct"] for r in open_calls) / len(open_calls)
+        lines.append(f"- Open leader calls: {len(open_calls)}, average {avg:+.2f}% vs fill.")
+    lines += ["", "Results quoted are historical simulations, not realised P&L.", ""]
+    return lines
+
+def render_positional(pos):
+    mode = ("" if positional_mod.PUBLISH_TO_CLIENTS else
+            " — PAPER TRACKING ONLY, NOT FOR CLIENT DISTRIBUTION")
+    lines = [f"## P. POSITIONAL calls — weekly 52-week breakout, daily-confirmed (2–8 weeks){mode}", "",
+             "Separate from the daily swing plans. Setup: a weekly close at a new 52-week high on >=1.5x weekly "
+             "volume while a point-in-time equal-weight index of the 200 most liquid NSE stocks is above its 100-session average. A call is issued only "
+             "after a later daily close above the breakout week's high (within 5 sessions). "
+             f"Evidence: {positional_mod.EVIDENCE}", ""]
+    scan = pos.get("weekly_scan")
+    if scan:
+        lines += [f"- **Weekly scan this session:** {scan.get('symbols')} F&O stocks, {scan.get('sessions')} sessions of history "
+                  f"({scan.get('missing_days')} archive days missing); market filter {'ON (uptrend)' if scan.get('market_up') else 'OFF — no new setups'}: {scan.get('detail')}.", ""]
+    calls = pos.get("new_calls") or []
+    if not calls:
+        lines += ["**No new positional call today.**", ""]
+    for n, c in enumerate(calls, 1):
+        lines += [f"### P{n}. {c['symbol']} — LONG, POSITIONAL (hold up to {c['holding_max_sessions']} sessions)",
+                  f"- **Setup:** week ending {c['setup_week_end']} closed at a new 52-week high on {c['weekly_rvol']}x weekly volume; "
+                  f"confirmed today by a close of ₹{c['confirmation_close']:.2f} above the breakout-week high ₹{c['breakout_week_high']:.2f}.",
+                  f"- **Entry:** {c['entry_rule']}",
+                  f"- **Stop:** ₹{c['stop_loss']:.2f} (breakout-week low ₹{c['breakout_week_low']:.2f} less 0.1 ATR; {c['initial_risk_pct']:.1f}% below the close).",
+                  f"- **Target:** about ₹{c['target_reference']:.2f} — {c['target_rule']}",
+                  f"- **Exit:** {c['exit_rule']}",
+                  f"- **Sizing:** {c['sizing_note']}",
+                  ""]
+    pending = [s for s in pos.get("watch") or []]
+    if pending:
+        lines += ["**Weekly setups awaiting daily confirmation (NOT calls yet):** " + "; ".join(
+            f"{s['symbol']} (close above ₹{s['week_high']:.2f} confirms, below ₹{s['week_low']:.2f} cancels; "
+            f"{s.get('sessions_checked', 0)}/{positional_mod.CONFIRM_SESSIONS} sessions)" for s in pending), ""]
+    for u in pos.get("setup_updates") or []:
+        lines.append(f"- Setup {u['symbol']}: {u['status']} (close ₹{u['close']:.2f}).")
+    for r in pos.get("reviews") or []:
+        detail = (f"exit ₹{r['exit']:.2f}, {r['return_pct']:+.2f}% vs fill" if "exit" in r else
+                  f"close ₹{r['close']:.2f}, {r['unrealised_pct']:+.2f}% vs fill" if "close" in r else "")
+        lines.append(f"- Positional call {r['symbol']}: {r['status']}"
+                     + (f" — fill ₹{r['fill']:.2f}, stop ₹{r['stop']:.2f}, target ₹{r['target']:.2f}, session {r['held_sessions']}/{positional_mod.MAX_HOLD_SESSIONS}; {detail}" if "fill" in r else "") + ".")
+    lines += ["", "Positional levels are NSE cash references from EOD files. Results quoted are historical simulations, not realised P&L.", ""]
+    return lines
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--asof", default=None, help="Override IST market date YYYY-MM-DD for offline/backfill tests")
@@ -622,6 +770,15 @@ def main():
             result["prior_updates"]=prior
             picks,plans,c_plans,expert_ideas,watch,coverage,regimes,nf,snapshots=build_market_summary(market_date,fo,cm,hist)
             prior_expert = previous.get("expert_active",[])
+            # Weekly-trend context (from the last week-end scan) for daily swing plans.
+            # Against-trend plans rank last; they are still shown, never silently dropped.
+            weekly_ctx = previous.get("weekly_context", {}) or {}
+            for plan in picks + plans + c_plans:
+                plan["weekly_trend_alignment"] = positional_mod.weekly_alignment(
+                    plan["direction"], num(plan.get("cash_close")), weekly_ctx.get(plan["symbol"]))
+            against = lambda p: p.get("weekly_trend_alignment") == "AGAINST WEEKLY TREND"
+            plans = sorted(plans, key=against)
+            c_plans = sorted(c_plans, key=against)
             # Dated CM OHLC history has already been downloaded for technicals.
             # Reuse it per prior signal, then fetch only five extra verified
             # same-contract FO archives (bounded, 2 workers) for OI/PCR trends.
@@ -659,6 +816,8 @@ def main():
             deliv_hist=[deliv[d] for d in sorted(deliv) if d!=market_date]
             for plan in picks+plans+c_plans:
                 plan.update(delivery_context(plan["symbol"],deliv.get(market_date),deliv_hist))
+            result["positional"] = run_positional(previous, market_date, cm, fo, hist, stocks,
+                                                  snapshots, weekly_ctx, result["errors"])
             result.update({"candidates":picks, "expert_trade_plans":plans,
                            "expert_c_trade_plans":c_plans,
                            "expert_opportunities":expert_ideas, "other_observations":watch,
@@ -674,7 +833,11 @@ def main():
             expert_deduped = {item["signal"]["signal_id"]:item for item in (expert_keep+new_expert)}
             state_path.write_text(json.dumps({"last_date":market_date.isoformat(),
                                               "active":list(deduped.values()),
-                                              "expert_active":list(expert_deduped.values())},indent=2),encoding="utf-8")
+                                              "expert_active":list(expert_deduped.values()),
+                                              "positional_watch":result["positional"]["watch"],
+                                              "positional_active":result["positional"]["active_state"],
+                                              "weekly_context":result["positional"]["weekly_context"],
+                                              "leaders_active":result["positional"]["leaders"]["active_state"]},indent=2),encoding="utf-8")
     except (Unavailable, ValueError, OSError) as exc:
         result["errors"].append(str(exc)[:900])
     OUTPUT.joinpath("report.json").write_text(json.dumps(result,indent=2),encoding="utf-8")

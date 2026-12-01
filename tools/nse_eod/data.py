@@ -220,3 +220,31 @@ def cash_history(latest: date, days: int = 115, workers: int = 3,
     return history, errors
 
 
+
+def extend_cash_history(existing, latest: date, days: int, minimum_sessions: int,
+                        workers: int = 3, batch_size: int = 24):
+    """Add older CM sessions to an existing {date: rows} history without refetching.
+
+    Used once a week for the positional (52-week) scan. Best-effort: returns
+    (history, errors); the caller reports coverage instead of guessing.
+    """
+    history = dict(existing)
+    errors = {}
+    targets = [latest - timedelta(days=d) for d in range(1, days + 1)]
+    targets = [d for d in targets if history_session(d) and d not in history]
+    def task(day):
+        return day, load("CM", day)
+    for start in range(0, len(targets), batch_size):
+        if len(history) >= minimum_sessions:
+            break
+        batch = targets[start:start + batch_size]
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {pool.submit(task, d): d for d in batch}
+            for fut in as_completed(futures):
+                day = futures[fut]
+                try:
+                    key, rows = fut.result()
+                    history[key] = rows
+                except (Unavailable, ValueError, zipfile.BadZipFile) as exc:
+                    errors[day.isoformat()] = str(exc)[:220]
+    return history, errors
