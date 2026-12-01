@@ -22,6 +22,7 @@ from quality import (quality_gate, demote_to_watch, market_breadth, market_conte
                      call_grade, PRIME_MIN_RVOL)
 from data import delivery_history, extend_cash_history, history_session
 import positional as positional_mod
+import leaders as leaders_mod
 
 IST = ZoneInfo("Asia/Kolkata")
 OUTPUT = Path("out")
@@ -442,6 +443,7 @@ def render(data):
                   ""]
     if data["status"] in ("VERIFIED EOD RESEARCH", "PARTIAL EOD RESEARCH"):
         if data.get("positional"):
+            lines += render_leaders(data["positional"].get("leaders", {}), data["positional"].get("weekly_scan"))
             lines += render_positional(data["positional"])
         plans = data.get("expert_trade_plans", [])
         lines += ["## B. Expert Conditional Trade Plans — structure-based T1, no forced 2R gate", "",
@@ -594,10 +596,14 @@ def run_positional(previous, market_date, cm, fo, hist, stocks, snapshots, weekl
     reported and the prior positional state is carried forward unchanged."""
     prev_watch = previous.get("positional_watch", []) or []
     prev_active = previous.get("positional_active", []) or []
+    prev_leaders = previous.get("leaders_active", []) or []
     out = {"new_calls": [], "reviews": [], "setup_updates": [], "new_setups": [],
            "watch": prev_watch, "active_state": prev_active, "weekly_context": weekly_ctx,
-           "weekly_scan": None}
+           "weekly_scan": None,
+           "leaders": {"new_calls": [], "reviews": [], "table": [], "active_state": prev_leaders}}
     try:
+        l_reviews, l_active = leaders_mod.track_leaders(prev_leaders, market_date, stocks)
+        out["leaders"].update(reviews=l_reviews, active_state=l_active)
         reviews, active = positional_mod.track_calls(prev_active, market_date, stocks)
         atr = positional_atr({s["symbol"] for s in prev_watch}, hist, market_date, stocks)
         calls, watch, setup_updates = positional_mod.confirm_setups(prev_watch, market_date, stocks, atr)
@@ -606,13 +612,18 @@ def run_positional(previous, market_date, cm, fo, hist, stocks, snapshots, weekl
                    watch=watch, active_state=active)
         if positional_mod.is_week_end(market_date, history_session):
             long_hist, missing = extend_cash_history(
-                hist, market_date, positional_mod.LONG_HISTORY_CALENDAR_DAYS,
-                positional_mod.LONG_HISTORY_MIN_SESSIONS)
+                hist, market_date,
+                max(positional_mod.LONG_HISTORY_CALENDAR_DAYS, leaders_mod.HISTORY_CALENDAR_DAYS),
+                max(positional_mod.LONG_HISTORY_MIN_SESSIONS, leaders_mod.HISTORY_MIN_SESSIONS))
             fno = {r.get("TckrSymb") for r in fo if r.get("FinInstrmTp") == "STF"}
             by_symbol = positional_mod.prepare_long_history(market_date, long_hist, cm, equity_rows, fno)
             busy = {s["symbol"] for s in watch} | {a["signal"]["symbol"] for a in active}
+            # Fund units (ETFs etc., ISIN 'INF...') are not stocks: keep them out of the
+            # market index and the leader universe.
+            funds = {r.get("TckrSymb") for _, rows in list(long_hist.items()) + [(market_date, cm)]
+                     for r in rows if str(r.get("ISIN", "")).startswith("INF")}
             daily = [(d, {sym: (num(r.get("ClsPric")), num(r.get("TtlTrfVal")))
-                          for sym, r in equity_rows(rows).items()})
+                          for sym, r in equity_rows(rows).items() if sym not in funds})
                      for d, rows in sorted(list(long_hist.items()) + [(market_date, cm)])]
             levels = positional_mod.market_index_pit(daily)
             setups, market, contexts = positional_mod.scan_setups(
@@ -620,9 +631,56 @@ def run_positional(previous, market_date, cm, fo, hist, stocks, snapshots, weekl
             out.update(new_setups=setups, watch=watch + setups, weekly_context=contexts,
                        weekly_scan={"sessions": len(long_hist) + 1, "missing_days": len(missing),
                                     "symbols": len(by_symbol), **market})
+            # LEADER calls (leaders.py): top-500 liquid NSE stocks, same market filter.
+            universe = leaders_mod.liquid_universe(daily, exclude=funds)
+            raw = positional_mod.prepare_long_history(market_date, long_hist, cm, equity_rows, set(universe))
+            bars = {}
+            for sym, dated in raw.items():
+                rows, _ = adjust_corporate_actions([r for _, r in dated])
+                ds = [d for d, _ in dated][len(dated) - len(rows):]
+                bars[sym] = [(d, b) for d, b in zip(ds, map(positional_mod.bar, rows)) if b]
+            # A stock whose call ended today is not re-issued the same day (as in the research).
+            busy_l = {a["signal"]["symbol"] for a in l_active} | {r["symbol"] for r in l_reviews if r["status"] != "OPEN"}
+            l_calls, table = leaders_mod.scan_leaders(market_date, bars, universe, market["market_up"],
+                                                      exclude=busy_l, fno=fno)
+            out["leaders"].update(new_calls=l_calls, table=table[:25], universe=len(universe),
+                                  active_state=l_active + [{"asof_date": market_date.isoformat(), "signal": c}
+                                                           for c in l_calls])
     except (Unavailable, ValueError, KeyError, TypeError, OSError) as exc:
         errors.append(f"Positional scan skipped: {str(exc)[:200]}")
     return out
+
+def render_leaders(led, scan):
+    mode = ("" if leaders_mod.PUBLISH_TO_CLIENTS else " — PAPER TRACKING ONLY, NOT FOR CLIENT DISTRIBUTION")
+    lines = [f"## L. LEADER calls — momentum leaders in a rising market, 8-week hold{mode}", "",
+             "Weekly, from the 500 most liquid NSE stocks. Score = average rank of 12-1 month return, closeness to the "
+             "52-week high and weekly RSI; top 10 leaders are issued while the market filter is on, skipping that day's "
+             "top-20 gainers (they tended to give back). Daily MACD/EMA/Fibonacci/support signals are shown as context "
+             f"only: none added a reliable edge in the 2020-26 study. {leaders_mod.EVIDENCE}", ""]
+    if scan:
+        lines.append(f"- **Weekly scan:** {led.get('universe', 'n/a')} liquid stocks ranked; market filter "
+                     f"{'ON' if scan.get('market_up') else 'OFF — no new leader calls this week'}.")
+    calls = led.get("new_calls") or []
+    if scan and not calls:
+        lines.append("**No new leader calls this week.**")
+    if calls:
+        lines += ["", "| # | Stock | Score | 12-1M return | Below 52w high | Weekly RSI | Ref. close | Stop (≈20% below fill) | F&O |",
+                  "|---|---|---:|---:|---:|---:|---:|---:|---|"]
+        for n, c in enumerate(calls, 1):
+            lines.append(f"| L{n} | {c['symbol']} | {c['score']:.2f} | {c['mom_12_1_pct']:+.1f}% | {c['pct_below_52w_high']:.1f}% | "
+                         f"{c['weekly_rsi']:.0f} | ₹{c['reference_close']:.2f} | ₹{c['reference_close'] * 0.8:.2f} | {'yes' if c['in_fno'] else 'no'} |")
+        lines += ["", f"- **Entry:** {calls[0]['entry_rule']} **Stop:** {leaders_mod.STOP_PCT:.0f}% below each call's actual fill (the table shows the level from the reference close). **Exit:** {calls[0]['exit_rule']}",
+                  f"- **Sizing:** {calls[0]['sizing_note']}"]
+    for r in led.get("reviews") or []:
+        if r["status"] == "OPEN":
+            continue
+        lines.append(f"- Leader call {r['symbol']}: {r['status']}" + (f" ({r['return_pct']:+.2f}% vs fill)" if "return_pct" in r else "") + ".")
+    open_calls = [r for r in led.get("reviews") or [] if r["status"] == "OPEN"]
+    if open_calls:
+        avg = sum(r["unrealised_pct"] for r in open_calls) / len(open_calls)
+        lines.append(f"- Open leader calls: {len(open_calls)}, average {avg:+.2f}% vs fill.")
+    lines += ["", "Results quoted are historical simulations, not realised P&L.", ""]
+    return lines
 
 def render_positional(pos):
     mode = ("" if positional_mod.PUBLISH_TO_CLIENTS else
@@ -778,7 +836,8 @@ def main():
                                               "expert_active":list(expert_deduped.values()),
                                               "positional_watch":result["positional"]["watch"],
                                               "positional_active":result["positional"]["active_state"],
-                                              "weekly_context":result["positional"]["weekly_context"]},indent=2),encoding="utf-8")
+                                              "weekly_context":result["positional"]["weekly_context"],
+                                              "leaders_active":result["positional"]["leaders"]["active_state"]},indent=2),encoding="utf-8")
     except (Unavailable, ValueError, OSError) as exc:
         result["errors"].append(str(exc)[:900])
     OUTPUT.joinpath("report.json").write_text(json.dumps(result,indent=2),encoding="utf-8")
