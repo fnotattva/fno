@@ -27,3 +27,6 @@ Reason: 21:18 IST scheduled report delivery recovery; no current-session product
 
 Requested market session: 2026-11-25
 Reason: no 25 November post-market production workflow run visible at the delivery check. Request one official NSE CM/FO scan.
+
+Requested market session: 2026-12-01
+Reason: no 1 December post-market production run visible at the delivery check. Request one official NSE CM/FO scan.
