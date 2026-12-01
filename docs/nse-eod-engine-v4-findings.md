@@ -194,3 +194,52 @@ this would be a separate scheduled job using live NSE data.
   equal-weight top-500 basket after costs.
 - The calls do beat the market over their own holding windows, which is what an individual
   research call is measured against.
+
+## 6. The 3 PM breakout-gainer list — tested and audited (1–2 Dec 2026): NOT recommended
+
+**Rule tested.** The NSE close is used as the 3 PM proxy.
+- **Universe:** the 500 most liquid stocks, ex-ETF.
+- **Setup:** up 5–10% on the day, above the prior 250-session high, not closing exactly at the
+  day high (upper-circuit proxy), with the market filter on.
+- **Trade:** buy at the close and hold 40 sessions, with or without a 20% stop.
+
+Scripts: `gainers3pm.py` (rule and exit grid), `gainers3pm_eval.py`, `gainers3pm_final.py`.
+
+**Headline numbers (before audit):**
+- 2024-26: 816 calls, 52% win, +3.6% per call, +1.7% vs the equal-weight top-500 over the same
+  window, PF 1.76. 2020-23: +7.4% per call, +1.7% excess.
+- **Exits:** stops under the breakout-day low or 8% removed the edge. A 20% stop cost about
+  1.4% per call. A 40-session hold was best.
+- **Real 3 PM prices** (TradingView 15-minute bars, 14 events, Jul–Nov 2026):
+  - the 3:00 PM price averaged 0.4–0.5% below the NSE close;
+  - the 3 PM and close-based qualification agreed 79% of the time, differing mainly near the 5%
+    border;
+  - one stock was locked at upper circuit and could not be bought.
+
+**Independent audit findings:**
+1. **No lookahead or fill problems.** Using t−1 versions of the universe and market filter, or
+   excluding circuit-band closes, left 2024-26 excess at 1.6–1.9%.
+2. **The selection adds nothing beyond "above the 52-week high".**
+   - Against an equal-weight basket of all top-500 stocks above their 52-week high on the same
+     day, over identical windows, excess was **−0.03% (2024-26) and +0.12% (2020-23)**.
+   - Against all stocks up 5–10% that day, it was +1.57% / 0.00%. The 52-week-high
+     (momentum) condition is doing the work. That effect is already in the LEADER engine.
+3. **The 2024-26 result is concentrated.**
+   - Removing the top 1% of calls halves the excess; removing the top 5% makes it −0.92%.
+   - The median call's excess was −1.26%.
+   - 2024-25 alone: +0.4–0.7%. 2026: +4.85%.
+   - Three signal months produced 79% of the total excess.
+4. **The portfolio "beat buy & hold every year" came from holding cash.** Exposure was
+   33–78%. Against an exposure-matched index the edge is +0.78%/month (t 2.5); against full
+   buy & hold it is +0.43%/month (t 0.6, not significant).
+5. **The rule was partly chosen with 2024-26 visible.** The ≤10% cap, the market filter and
+   the 5% threshold all count. The 40-session hold and the market filter carry the result.
+6. **Stocks moved to the BE (trade-for-trade) series** dropped out of the EQ-only data, so some
+   exits were overstated (e.g. URJA booked +110.8% vs a true +23.3%). The effect on the average
+   is small (1.73% → 1.61%).
+7. **Costs are light** for smaller names bought on a 5–10% up day. At 1% round trip the excess
+   is 1.08%.
+
+**Decision:** no 2:50 PM job. The useful part of the idea — strong stocks near 52-week highs,
+held for weeks — is already in the LEADER calls. The next-day gap-up after a 5–10% move is real
+(+0.3% to +0.7% on average) but small, and most of it fades during that next day.
