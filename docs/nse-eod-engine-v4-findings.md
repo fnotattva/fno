@@ -130,3 +130,67 @@ The score was fixed without fitting weights. A momentum + 52-week-high-only scor
 - Present it as a diversified weekly list, not as individual "sure-shot" calls.
 - Paper-track it for ~3 months before publishing. It is suited to cash delivery with small
   position sizes.
+
+## 5. Follow-up (1 Dec 2026): top gainers at 3 PM, and a walk-forward multi-factor engine
+
+**Not yet independently audited.** This section is research only; nothing below is in production.
+
+### Top-20 gainers bought near the close (`gainers_close.py`)
+
+The NSE close is used as a proxy for a ~3 PM entry.
+
+- **Next-day gap:** top-20 gainers gap up the next day by +0.71% on average in 2020-23 and
+  +0.32% in 2024-26, and 60–75% of them open higher. A post-market call gives that gap away.
+- **Generic top gainers bought at the close still lag the market:** 2024-26 excess was −0.23%
+  (5d), −0.46% (20d) and −0.54% (40d). Movers above 10% and weak-close gainers were worst.
+- **Exception, a top-20 gainer closing at a new 52-week high**, bought at the close:
+
+| | 5d | 20d | 40d | events |
+|---|---:|---:|---:|---:|
+| 2020-23 | +0.45% | +0.45% | +1.62% | 3,786 |
+| 2024-26 | +0.19% | +1.03% | +0.79% | 2,595 |
+
+  Bought at the next open instead, the 20d excess was −0.11% / +0.75%.
+
+**Intraday check:** TradingView 15-minute bars for 14 such events, Jul–Nov 2026.
+- The 3:00 PM price averaged **0.46% below** the NSE close, so the close proxy is conservative.
+- One stock (TBZ) was locked at upper circuit all afternoon and could not be bought.
+
+**Production would need live prices at ~3 PM.** The GitHub workflow only has EOD archives, so
+this would be a separate scheduled job using live NSE data.
+
+### Walk-forward multi-factor engine (`wf.py`, `wf_eval.py`)
+
+- **Factors:** 23 point-in-time factors, each ranked within the NIFTY-500 proxy:
+  - momentum (12-1, 6-1, 3-1);
+  - 1-day, 1-week and 1-month returns;
+  - closeness to the 52-week high and distance from SMA200;
+  - weekly and daily RSI, weekly MACD and MACD histogram, EMA stack;
+  - 60-day volatility, MAX(5 of 21 days) and information discreteness;
+  - RVOL, volume build-up, delivery change, size, close location, base width and the
+    breakout-gainer flag.
+- **Training:** a ridge model and a gradient-boosted tree model each learn the next 40-session
+  (or 10-session) excess rank. They use only earlier years, with labels purged before the test
+  year. Every year from 2022 to 2026 is out-of-sample.
+- **Stable ridge weights:**
+  - favoured: 12-1 momentum, 52-week proximity, distance above SMA200, **low volatility** (the
+    largest weight) and smaller size;
+  - penalised: last day/week/month winners (short-term reversal) and breakout gainers.
+- **Weekly rank-IC:** the GBM was 0.026–0.045 every year at the 40d horizon, against 0.002–0.10
+  for the Leaders score. At the 10d horizon the GBM was 0.06–0.07 in 2024-26.
+
+| Weekly top-10 calls, 2022-26, 0.35% cost | vs same-window EW top-500 | vs EW top-500 buy & hold | 2024 / 2025 / 2026 | Max DD |
+|---|---:|---:|---|---:|
+| Leaders (8-week, market filter) | +0.50%/mo (t 2.7) | −0.10%/mo | +19.4 / +3.7 / +14.2% | −15.7% |
+| WF-GBM 8-week, market filter | +0.21%/mo (t 1.3) | −0.39%/mo | +25.8 / +2.5 / 0.0% | −14.0% |
+| WF-GBM 2-week, no filter | **+0.93%/mo (t 2.4)** | −0.21%/mo | +17.2 / +9.8 / +18.9% | −24.7% |
+| EW top-500 buy & hold | — | — | +22.0 / −1.4 / +6.2% | −24.6% |
+
+**Conclusions:**
+- The 2-week model has the strongest stock-picking signal found. Its ~0.75%/month turnover cost
+  absorbs most of it at the portfolio level.
+- At 8 weeks, the simple Leaders score beat the learned model.
+- No engine built from EOD price, volume and delivery data reliably beats holding an
+  equal-weight top-500 basket after costs.
+- The calls do beat the market over their own holding windows, which is what an individual
+  research call is measured against.
