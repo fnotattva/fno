@@ -45,3 +45,6 @@ Reason: no 16 December post-market production run visible at delivery. Request o
 
 Requested market session: 2026-12-17
 Reason: no 17 December post-market production run visible at delivery. Request one official NSE CM/FO scan.
+
+Requested market session: 2026-12-18
+Reason: no 18 December post-market production run visible at 23:47 IST; request one official NSE CM/FO scan.
