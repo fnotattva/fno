@@ -43,7 +43,33 @@ NSE_HOLIDAYS_2026 = {
     date(2026, 12, 25): "Christmas",
 }
 
-# Special weekend sessions with official NSE UDiFF CM/FO archives published.
+# NSE equity and equity-derivatives trading holidays for 2027.
+# Official circulars (both dated 22 Dec 2026, identical holiday tables):
+#   NSE/CMTR/78111 - https://nsearchives.nseindia.com/content/circulars/CMTR78111.pdf
+#   NSE/FAOP/78112 - https://nsearchives.nseindia.in/content/circulars/FAOP78112.pdf
+# Weekday full closures only (CM and F&O both closed). Holidays the circulars
+# list as falling on Saturday/Sunday are already covered by the weekend rule:
+# Mahashivratri (6 Mar), Maharashtra Day (1 May), Independence Day (15 Aug),
+# Ganesh Chaturthi (4 Sep), Mahatma Gandhi Jayanti (2 Oct), Dussehra (9 Oct),
+# Diwali-Balipratipada (30 Oct), Prakash Gurpurb (14 Nov), Christmas (25 Dec).
+NSE_HOLIDAYS_2027 = {
+    date(2027, 1, 26): "Republic Day",
+    date(2027, 3, 10): "Id-Ul-Fitr (Ramadan Eid)",
+    date(2027, 3, 22): "Holi",
+    date(2027, 3, 26): "Good Friday",
+    date(2027, 4, 14): "Dr. Baba Saheb Ambedkar Jayanti",
+    date(2027, 4, 15): "Shri Ram Navami",
+    date(2027, 4, 19): "Shri Mahavir Jayanti",
+    date(2027, 5, 17): "Bakri Id",
+    date(2027, 6, 16): "Muharram",
+    date(2027, 10, 29): "Diwali Laxmi Pujan",
+}
+
+# Every year the engine has an official calendar for.
+NSE_HOLIDAYS = {**NSE_HOLIDAYS_2026, **NSE_HOLIDAYS_2027}
+
+# Special sessions outside regular trading days (weekends or listed
+# holidays) with official NSE UDiFF CM/FO archives published.
 # These are real trading sessions and must be part of the price history;
 # skipping them leaves a hole in every stock's OHLCV series. Verify each
 # year's Budget-day and Muhurat sessions against NSE circulars.
@@ -51,11 +77,19 @@ NSE_SPECIAL_SESSIONS_2026 = {
     date(2026, 2, 1): "Union Budget special live trading session (Sunday)",
     date(2026, 11, 8): "Diwali Muhurat trading session (Sunday)",
 }
+# 2027: Union Budget day (1 Feb 2027) is a Monday, a regular session, so no
+# weekend Budget session is needed. Muhurat trading is announced in
+# NSE/CMTR/78111 and NSE/FAOP/78112 for Friday 29 Oct 2027 (a listed
+# holiday); its timings are to be notified later by NSE.
+NSE_SPECIAL_SESSIONS_2027 = {
+    date(2027, 10, 29): "Diwali Muhurat trading session (Friday, Diwali Laxmi Pujan holiday)",
+}
+NSE_SPECIAL_SESSIONS = {**NSE_SPECIAL_SESSIONS_2026, **NSE_SPECIAL_SESSIONS_2027}
 
 def history_session(day: date) -> bool:
     """True when an official archive should exist for price history:
     regular sessions plus listed special (Budget/Muhurat) sessions."""
-    return day in NSE_SPECIAL_SESSIONS_2026 or not market_closure(day)
+    return day in NSE_SPECIAL_SESSIONS or not market_closure(day)
 
 def market_closure(day: date) -> str | None:
     """Return a verified regular NSE cash/F&O closure, or None if not listed.
@@ -66,7 +100,7 @@ def market_closure(day: date) -> str | None:
     """
     if day.weekday() >= 5:
         return "Weekend (no regular NSE cash/F&O session)"
-    return NSE_HOLIDAYS_2026.get(day)
+    return NSE_HOLIDAYS.get(day)
 
 class Unavailable(RuntimeError):
     pass
